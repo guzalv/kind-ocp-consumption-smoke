@@ -1,0 +1,56 @@
+name: consumption-smoke
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the config file
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - name: Create the kind-ocp clusters
+        id: kindocp
+        uses: stackrox/kind-ocp/.github/actions/create@v0.4.4
+        with:
+          count: '1'
+          profile: api-surface
+          config: config.yaml
+          kind_ocp_version: v0.4.4
+      - name: Consume the clusters
+        env:
+          CLUSTERS: ${{ steps.kindocp.outputs.clusters }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # the clusters output must be exactly one JSON document of
+          # non-empty {kubeconfig, context} strings, or the step fails
+          # before the loop runs
+          entries="$(jq -sce '
+            if length != 1 then error("clusters output is not exactly one JSON document") else .[0] end
+            | if type == "object" and length > 0
+                 and all(.[]; (.kubeconfig | type == "string" and length > 0)
+                             and (.context | type == "string" and length > 0))
+              then to_entries[] | {kubeconfig: .value.kubeconfig, context: .value.context}
+              else error("clusters output is not a non-empty object of {kubeconfig, context}") end
+          ' <<<"$CLUSTERS")" || exit $?
+          while IFS= read -r entry; do
+            kubeconfig="$(jq -r '.kubeconfig' <<<"$entry")"
+            context="$(jq -r '.context' <<<"$entry")"
+            platform="$(kubectl --kubeconfig "$kubeconfig" --context "$context" get infrastructure cluster -o jsonpath='{.status.platformStatus.type}')"
+            printf 'platformStatus.type: %s\n' "$platform"
+            if [ "$platform" != None ]; then
+              echo "want platformStatus.type None, got \"$platform\"" >&2
+              exit 1
+            fi
+          done <<<"$entries"
+      - name: Delete the clusters
+        if: always() && steps.kindocp.outputs.prefix != ''
+        uses: stackrox/kind-ocp/.github/actions/delete@v0.4.4
+        with:
+          prefix: ${{ steps.kindocp.outputs.prefix }}
+          state_root: ${{ steps.kindocp.outputs.state_root }}
+          kind_ocp_version: v0.4.4

@@ -1,0 +1,6 @@
+# kind-ocp config for the api-surface quickstart profile (from
+# stackrox/kind-ocp examples/readme.md): the OpenShift API data surface,
+# no image-building layers.
+profiles:
+  api-surface:
+    layers: [config-openshift, openshift-api-crds]
